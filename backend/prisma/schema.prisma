@@ -1,0 +1,227 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+  schemas   = ["public", "auth"]
+}
+
+enum user_role {
+  reader
+  librarian
+  admin
+
+  @@schema("public")
+}
+
+enum user_status {
+  pending
+  active
+  disabled
+
+  @@schema("public")
+}
+
+model profiles {
+  id         String      @id @db.Uuid
+  full_name  String      @db.VarChar(50)
+  phone      String?     @db.VarChar(15)
+  address    String?     @db.VarChar(255)
+  role       user_role   @default(reader)
+  status     user_status @default(pending)
+  created_at DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at DateTime    @default(now()) @db.Timestamptz(6)
+
+  // Relations
+  books_created        books[]           @relation("BookCreator")
+  borrowings_user      borrowings[]      @relation("BorrowingUser")
+  borrowings_processed borrowings[]      @relation("BorrowingProcessor")
+  return_requests      return_requests[]
+  fines_user           fines[]           @relation("FineUser")
+  fines_confirmed      fines[]           @relation("FineConfirmer")
+
+  @@index([role], name: "idx_profiles_role")
+  @@index([status], name: "idx_profiles_status")
+  @@index([full_name], name: "idx_profiles_full_name")
+  @@schema("public")
+}
+
+model categories {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String            @unique @db.VarChar(50)
+  created_at      DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime          @default(now()) @db.Timestamptz(6)
+  book_categories book_categories[]
+
+  @@schema("public")
+}
+
+model books {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title              String            @db.VarChar(100)
+  author             String            @db.VarChar(100)
+  publication_year   Int?
+  isbn               String?           @unique @db.VarChar(17)
+  description        String?
+  total_quantity     Int               @default(0)
+  available_quantity Int               @default(0)
+  borrowed_quantity  Int               @default(0)
+  created_by         String?           @db.Uuid
+  created_at         DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime          @default(now()) @db.Timestamptz(6)
+  creator            profiles?         @relation("BookCreator", fields: [created_by], references: [id])
+  book_categories    book_categories[]
+  borrowings         borrowings[]
+
+  @@index([title], name: "idx_books_title")
+  @@index([author], name: "idx_books_author")
+  @@index([created_by], name: "idx_books_created_by")
+  @@schema("public")
+}
+
+model book_categories {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  book_id     String     @db.Uuid
+  category_id String     @db.Uuid
+  created_at  DateTime   @default(now()) @db.Timestamptz(6)
+  book        books      @relation(fields: [book_id], references: [id], onDelete: Cascade)
+  category    categories @relation(fields: [category_id], references: [id], onDelete: Restrict)
+
+  @@unique([book_id, category_id])
+  @@index([book_id], name: "idx_book_categories_book_id")
+  @@index([category_id], name: "idx_book_categories_category_id")
+  @@schema("public")
+}
+
+enum borrowing_status {
+  pending
+  borrowed
+  returned
+  rejected
+
+  @@schema("public")
+}
+
+enum book_condition {
+  normal
+  damaged
+  lost
+
+  @@schema("public")
+}
+
+model borrowings {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id          String            @db.Uuid
+  book_id          String            @db.Uuid
+  borrow_duration  Int               @default(14)
+  requested_at     DateTime          @default(now()) @db.Timestamptz(6)
+  borrowed_at      DateTime?         @db.Timestamptz(6)
+  due_date         DateTime?         @db.Timestamptz(6)
+  returned_at      DateTime?         @db.Timestamptz(6)
+  status           borrowing_status  @default(pending)
+  rejection_reason String?
+  return_condition book_condition?
+  return_notes     String?
+  is_extended      Boolean           @default(false)
+  processed_by     String?           @db.Uuid
+  created_at       DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime          @default(now()) @db.Timestamptz(6)
+  user             profiles          @relation("BorrowingUser", fields: [user_id], references: [id], onDelete: Restrict)
+  book             books             @relation(fields: [book_id], references: [id], onDelete: Restrict)
+  processor        profiles?         @relation("BorrowingProcessor", fields: [processed_by], references: [id])
+  return_requests  return_requests[]
+  fines            fines[]
+
+  @@index([user_id], name: "idx_borrowings_user_id")
+  @@index([book_id], name: "idx_borrowings_book_id")
+  @@index([status], name: "idx_borrowings_status")
+  @@index([due_date], name: "idx_borrowings_due_date")
+  @@index([user_id, book_id, status], name: "idx_borrowings_user_book_status")
+  @@schema("public")
+}
+
+enum return_request_status {
+  pending
+  approved
+
+  @@schema("public")
+}
+
+model return_requests {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  borrowing_id String                @db.Uuid
+  status       return_request_status @default(pending)
+  requested_at DateTime              @default(now()) @db.Timestamptz(6)
+  processed_at DateTime?             @db.Timestamptz(6)
+  processed_by String?               @db.Uuid
+  created_at   DateTime              @default(now()) @db.Timestamptz(6)
+  borrowing    borrowings            @relation(fields: [borrowing_id], references: [id], onDelete: Cascade)
+  processor    profiles?             @relation(fields: [processed_by], references: [id])
+
+  @@index([borrowing_id], name: "idx_return_requests_borrowing_id")
+  @@index([status], name: "idx_return_requests_status")
+  @@schema("public")
+}
+
+enum fine_type {
+  late
+  damaged
+  lost
+
+  @@schema("public")
+}
+
+model fine_levels {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String    @unique @db.VarChar(25)
+  amount     Int
+  type       fine_type
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  fines      fines[]
+
+  @@index([type], name: "idx_fine_levels_type")
+  @@schema("public")
+}
+
+enum fine_status {
+  unpaid
+  pending_confirmation
+  paid
+  rejected
+
+  @@schema("public")
+}
+
+model fines {
+  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  borrowing_id     String      @db.Uuid
+  user_id          String      @db.Uuid
+  fine_level_id    String      @db.Uuid
+  amount           Int
+  type             fine_type
+  notes            String?
+  status           fine_status @default(unpaid)
+  payment_date     DateTime?   @db.Timestamptz(6)
+  confirmed_at     DateTime?   @db.Timestamptz(6)
+  confirmed_by     String?     @db.Uuid
+  rejection_reason String?
+  created_at       DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime    @default(now()) @db.Timestamptz(6)
+  borrowing        borrowings  @relation(fields: [borrowing_id], references: [id], onDelete: Restrict)
+  user             profiles    @relation("FineUser", fields: [user_id], references: [id], onDelete: Restrict)
+  fine_level       fine_levels @relation(fields: [fine_level_id], references: [id], onDelete: Restrict)
+  confirmer        profiles?   @relation("FineConfirmer", fields: [confirmed_by], references: [id])
+
+  @@index([user_id], name: "idx_fines_user_id")
+  @@index([borrowing_id], name: "idx_fines_borrowing_id")
+  @@index([status], name: "idx_fines_status")
+  @@index([fine_level_id], name: "idx_fines_fine_level_id")
+  @@schema("public")
+}
+
